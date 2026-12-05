@@ -1,12 +1,13 @@
 {
   "name": "smart-home-designer-studio",
   "version": "0.1.0",
+  "author": "Smart Home Designer Studio",
   "description": "Smart Home Designer Studio V3.1 - Windows CAD 双模式与智能光影设计工作台",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "build:win": "electron-vite build && electron-builder --win nsis --x64",
+    "build:win": "electron-vite build && electron-builder --win nsis --x64 --publish never",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test:unit": "vitest run tests/ipc tests/unit",

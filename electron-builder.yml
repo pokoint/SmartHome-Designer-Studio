@@ -9,6 +9,7 @@ directories:
 
 # 打包时自动针对目标 Windows Electron ABI 重建 better-sqlite3 原生模块
 npmRebuild: true
+publish: null
 
 files:
   - out/**/*
