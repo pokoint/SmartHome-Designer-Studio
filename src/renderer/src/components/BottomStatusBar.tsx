@@ -15,6 +15,7 @@ import {
   Terminal,
   X
 } from 'lucide-react'
+import { useCursorStore } from '@renderer/store/useCursorStore'
 import { useWorkbenchStore } from '@renderer/store/useWorkbenchStore'
 
 /**
@@ -22,10 +23,22 @@ import { useWorkbenchStore } from '@renderer/store/useWorkbenchStore'
  * - 左侧：CAD 命令行、当前框选/选中对象胶囊（一键清空）、实时引导消息
  * - 右侧：鼠标/触控板双交互模式切换、框选/抓手快切、F7网格/F3捕捉/F8正交/光斑/标注开关、缩放适配、侧栏折叠与等宽坐标
  */
+const CursorCoordsBadge: React.FC = React.memo(() => {
+  const cursorMm = useCursorStore((s) => s.cursorMm)
+  return (
+    <span
+      className="hidden min-w-[116px] rounded-md border border-cad-border/70 bg-cad-bg/90 px-1.5 py-0.5 text-center font-mono text-[10px] text-cad-text lg:inline-block"
+      title="当前光标实时毫米世界坐标 (SSOT)"
+    >
+      X:{cursorMm.x} Y:{cursorMm.y}
+    </span>
+  )
+})
+CursorCoordsBadge.displayName = 'CursorCoordsBadge'
+
 export const BottomStatusBar: React.FC = () => {
   const [commandText, setCommandText] = useState('')
   const {
-    cursorMm,
     viewport,
     inputMode,
     activeCadTool,
@@ -332,13 +345,8 @@ export const BottomStatusBar: React.FC = () => {
           </button>
         </div>
 
-        {/* 毫米世界坐标读数 */}
-        <span
-          className="hidden min-w-[116px] rounded-md border border-cad-border/70 bg-cad-bg/90 px-1.5 py-0.5 text-center font-mono text-[10px] text-cad-text lg:inline-block"
-          title="当前光标实时毫米世界坐标 (SSOT)"
-        >
-          X:{cursorMm.x} Y:{cursorMm.y}
-        </span>
+        {/* 毫米世界坐标读数（独立订阅 useCursorStore，零全树重渲染） */}
+        <CursorCoordsBadge />
       </div>
     </footer>
   )

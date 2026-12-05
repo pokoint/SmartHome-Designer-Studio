@@ -42,6 +42,7 @@ import { useUnderlayImages } from '@renderer/canvas/useUnderlayImages'
 import { registerStagePngCapture } from '@renderer/canvas/canvasExportBridge'
 import { DeviceSymbolNode, LightFootprintNode } from '@renderer/canvas/DeviceSymbolNode'
 import { WelcomeDashboard } from '@renderer/components/WelcomeDashboard'
+import { useCursorStore } from '@renderer/store/useCursorStore'
 import { useWorkbenchStore } from '@renderer/store/useWorkbenchStore'
 
 /** 仅在切换到 3D 模式时按需加载 Three.js 引擎，避免拖慢 2D CAD 首屏启动 */
@@ -121,7 +122,8 @@ function drawBatchCadVectors(
   items: readonly BatchVectorItem[],
   baseScaleMmPerPx: number,
   viewportScale: number,
-  theme: 'dark' | 'light'
+  theme: 'dark' | 'light',
+  workMode: 'cad' | 'design' | '3d' = 'cad'
 ): void {
   const strokeW = Math.max(0.5, 1.1 / Math.max(0.004, viewportScale))
   ctx.lineWidth = strokeW
@@ -149,6 +151,13 @@ function drawBatchCadVectors(
           else ctx.lineTo(px, py)
         })
         ctx.closePath()
+        ctx.fillStyle =
+          workMode === 'design'
+            ? theme === 'dark'
+              ? '#475569'
+              : '#334155'
+            : 'rgba(148, 163, 184, 0.14)'
+        ctx.fill()
         ctx.stroke()
       }
     } else if (g.type === 'polyline') {
@@ -271,7 +280,6 @@ export const CadWorkspaceCanvas: React.FC = () => {
     setLinkSourceDeviceId,
     cycleAnnotationDisplayMode,
     recognizeWallsOnFloor,
-    setCursorMm,
     setSelectedEntityIds,
     setSelectedDeviceId,
     setSelectedCableRunId,
@@ -459,22 +467,47 @@ export const CadWorkspaceCanvas: React.FC = () => {
     }
   }, [activeDrawDraft, activeCadTool, drawPoints])
 
-  // 若开启可编辑大 DXF（> 400 个导入图元），拆分走高速批量 Canvas 绘制防止页面卡顿
+  const cursorRafRef = useRef<number | null>(null)
+  const pendingCursorRef = useRef<{ x: number; y: number } | null>(null)
+  const scheduleCursorCoords = useCallback((x: number, y: number) => {
+    pendingCursorRef.current = { x, y }
+    if (cursorRafRef.current !== null) return
+    cursorRafRef.current = requestAnimationFrame(() => {
+      cursorRafRef.current = null
+      const next = pendingCursorRef.current
+      if (next) {
+        useCursorStore.getState().setCursorMm(next.x, next.y)
+      }
+    })
+  }, [])
+  useEffect(() => {
+    return () => {
+      if (cursorRafRef.current !== null) {
+        cancelAnimationFrame(cursorRafRef.current)
+      }
+    }
+  }, [])
+
+  // 若图元总数较大（导入图元或批量识别的大量墙体），未选中的部分统一走高速批量 Canvas2D 绘制保持 60FPS
   const { batchEditableEntities, interactiveEntities } = useMemo(() => {
-    const importedUnselected: CadEntityRecord[] = []
+    const batchCandidates: CadEntityRecord[] = []
     const interactive: CadEntityRecord[] = []
     const selectedSet = new Set(selectedEntityIds)
+    const wallCount = cadEntities.reduce((acc, e) => (e.entityType === 'wall' ? acc + 1 : acc), 0)
 
     for (const ent of cadEntities) {
-      if (ent.source === 'dxf_import' && !selectedSet.has(ent.id)) {
-        importedUnselected.push(ent)
+      if (
+        !selectedSet.has(ent.id) &&
+        (ent.source === 'dxf_import' || (ent.entityType === 'wall' && wallCount > 120))
+      ) {
+        batchCandidates.push(ent)
       } else {
         interactive.push(ent)
       }
     }
 
-    if (importedUnselected.length > 400) {
-      return { batchEditableEntities: importedUnselected, interactiveEntities: interactive }
+    if (batchCandidates.length > 150) {
+      return { batchEditableEntities: batchCandidates, interactiveEntities: interactive }
     }
     return { batchEditableEntities: [] as CadEntityRecord[], interactiveEntities: cadEntities }
   }, [cadEntities, selectedEntityIds])
@@ -1290,14 +1323,22 @@ export const CadWorkspaceCanvas: React.FC = () => {
         endX: canvasPt.xPx,
         endY: canvasPt.yPx
       })
-      setCursorMm(Math.round(rawWorld.xMm), Math.round(rawWorld.yMm))
+      scheduleCursorCoords(Math.round(rawWorld.xMm), Math.round(rawWorld.yMm))
+      return
+    }
+
+    // 选择/抓手工具且非放点状态：仅同步底部光标读数，跳过全图捕捉点计算，彻底消除 mousemove 卡顿
+    if (!placingSkuId && (activeCadTool === 'select' || activeCadTool === 'pan')) {
+      if (activeSnap !== null) setActiveSnap(null)
+      if (hoverPointMm !== null) setHoverPointMm(null)
+      scheduleCursorCoords(Math.round(rawWorld.xMm), Math.round(rawWorld.yMm))
       return
     }
 
     const { point, snap } = resolveSnappedPoint(rawWorld)
     setHoverPointMm(point)
     setActiveSnap(snap)
-    setCursorMm(Math.round(point.xMm), Math.round(point.yMm))
+    scheduleCursorCoords(Math.round(point.xMm), Math.round(point.yMm))
 
     if (
       drawPoints.length > 0 &&
@@ -1933,7 +1974,8 @@ export const CadWorkspaceCanvas: React.FC = () => {
                     visibleItems,
                     baseScaleMmPerPx,
                     viewport.scale,
-                    theme
+                    theme,
+                    workMode
                   )
                 }}
               />

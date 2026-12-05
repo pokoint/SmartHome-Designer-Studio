@@ -87,38 +87,59 @@ function extractEntitySegments(entity: CadEntityRecord): FlatSegment[] {
 }
 
 function deduplicateWallSegments(items: RecognizedWallSegment[]): RecognizedWallSegment[] {
+  const angleThreshold = (15 * Math.PI) / 180
+  const bins = new Map<
+    number,
+    Array<{ midX: number; midY: number; len: number; angle: number }>
+  >()
   const out: RecognizedWallSegment[] = []
+
   for (const w of items) {
-    const midX = (w.start.xMm + w.end.xMm) / 2
-    const midY = (w.start.yMm + w.end.yMm) / 2
+    const midX = (w.start.xMm + w.end.xMm) * 0.5
+    const midY = (w.start.yMm + w.end.yMm) * 0.5
     const len = distanceMm(w.start, w.end)
     if (len < 120) continue
     let angle = Math.atan2(w.end.yMm - w.start.yMm, w.end.xMm - w.start.xMm)
     if (angle < 0) angle += Math.PI
     if (angle >= Math.PI - 1e-6) angle = 0
 
-    const dup = out.some((prev) => {
-      const pMidX = (prev.start.xMm + prev.end.xMm) / 2
-      const pMidY = (prev.start.yMm + prev.end.yMm) / 2
-      const pLen = distanceMm(prev.start, prev.end)
-      let pAngle = Math.atan2(prev.end.yMm - prev.start.yMm, prev.end.xMm - prev.start.xMm)
-      if (pAngle < 0) pAngle += Math.PI
-      if (pAngle >= Math.PI - 1e-6) pAngle = 0
-      let dAngle = Math.abs(angle - pAngle)
-      if (dAngle > Math.PI / 2) dAngle = Math.PI - dAngle
-      // 仅方向角接近（<15°）且中心、长度近乎重合时才去重，防止误删垂直交叉墙
-      return (
-        dAngle < (15 * Math.PI) / 180 &&
-        Math.hypot(midX - pMidX, midY - pMidY) < 90 &&
-        Math.abs(len - pLen) < 160
-      )
-    })
-    if (!dup) out.push(w)
+    const bin = Math.min(11, Math.floor((angle / Math.PI) * 12))
+    let dup = false
+    for (const checkBin of [(bin + 11) % 12, bin, (bin + 1) % 12]) {
+      const bucket = bins.get(checkBin)
+      if (!bucket) continue
+      for (const prev of bucket) {
+        if (
+          Math.abs(midX - prev.midX) >= 90 ||
+          Math.abs(midY - prev.midY) >= 90 ||
+          Math.abs(len - prev.len) >= 160
+        ) {
+          continue
+        }
+        let dAngle = Math.abs(angle - prev.angle)
+        if (dAngle > Math.PI / 2) dAngle = Math.PI - dAngle
+        if (
+          dAngle < angleThreshold &&
+          Math.hypot(midX - prev.midX, midY - prev.midY) < 90
+        ) {
+          dup = true
+          break
+        }
+      }
+      if (dup) break
+    }
+    if (!dup) {
+      out.push(w)
+      const list = bins.get(bin) ?? []
+      list.push({ midX, midY, len, angle })
+      bins.set(bin, list)
+      if (out.length >= 800) break
+    }
   }
-  return out.slice(0, 800)
+  return out
 }
 
-/** 对平行双线线段做配对合成墙体中心线（同时支持长墙多段配对并保留 T 字交接未配对余段） */
+/** 对平行双线线段做配对合成墙体中心线（按 5° 角度分桶 + AABB 剪枝，支持千级线秒级识别） */
 function pairDoubleLineWalls(
   segments: FlatSegment[],
   defaultFloorElevationMm: number
@@ -128,6 +149,22 @@ function pairDoubleLineWalls(
     .sort((a, b) => b.len - a.len)
     .slice(0, 1200)
 
+  const BIN_COUNT = 36
+  const segBoxes = longSegs.map((s) => ({
+    minX: Math.min(s.start.xMm, s.end.xMm),
+    maxX: Math.max(s.start.xMm, s.end.xMm),
+    minY: Math.min(s.start.yMm, s.end.yMm),
+    maxY: Math.max(s.start.yMm, s.end.yMm),
+    bin: Math.min(BIN_COUNT - 1, Math.floor((s.angleRad / Math.PI) * BIN_COUNT))
+  }))
+
+  const bins = new Map<number, number[]>()
+  segBoxes.forEach((box, idx) => {
+    const arr = bins.get(box.bin) ?? []
+    arr.push(idx)
+    bins.set(box.bin, arr)
+  })
+
   const pairedWalls: RecognizedWallSegment[] = []
   const usedAsShortSide = new Set<number>()
   const maxAngleDiff = (4 * Math.PI) / 180
@@ -135,10 +172,32 @@ function pairDoubleLineWalls(
   for (let i = 0; i < longSegs.length; i++) {
     if (usedAsShortSide.has(i)) continue
     const a = longSegs[i]
+    const boxA = segBoxes[i]
     const matchedRanges: Array<[number, number]> = []
 
-    for (let j = i + 1; j < longSegs.length; j++) {
+    const candidateIndices: number[] = []
+    for (const delta of [-1, 0, 1]) {
+      const targetBin = (boxA.bin + delta + BIN_COUNT) % BIN_COUNT
+      const bucket = bins.get(targetBin)
+      if (!bucket) continue
+      for (const idx of bucket) {
+        if (idx > i && !usedAsShortSide.has(idx)) {
+          candidateIndices.push(idx)
+        }
+      }
+    }
+
+    for (const j of candidateIndices) {
       if (usedAsShortSide.has(j)) continue
+      const boxB = segBoxes[j]
+      if (
+        boxB.maxX < boxA.minX - 360 ||
+        boxB.minX > boxA.maxX + 360 ||
+        boxB.maxY < boxA.minY - 360 ||
+        boxB.minY > boxA.maxY + 360
+      ) {
+        continue
+      }
       const b = longSegs[j]
 
       let dAngle = Math.abs(a.angleRad - b.angleRad)
@@ -294,7 +353,52 @@ export function snapDeviceToNearestWall(
   layers: readonly LayerSummary[],
   maxDistMm = 320
 ): { snapped: boolean; rotationDeg: number; wallPoint: PointMm } {
-  const walls = recognizeWallsFromCad(cadEntities, layers)
+  const searchPad = maxDistMm + 800
+  const sMinX = pointMm.xMm - searchPad
+  const sMaxX = pointMm.xMm + searchPad
+  const sMinY = pointMm.yMm - searchPad
+  const sMaxY = pointMm.yMm + searchPad
+
+  // 若画布中已存在显式 wall 图元，直接提取这些墙体做 O(M) 贴墙吸附，避免重复全图双线配对
+  const explicitWalls: RecognizedWallSegment[] = []
+  for (const ent of cadEntities) {
+    if (ent.entityType === 'wall' && ent.geometry.type === 'wall') {
+      explicitWalls.push({
+        start: ent.geometry.start,
+        end: ent.geometry.end,
+        thicknessMm: ent.style.wallThicknessMm ?? 180,
+        heightMm: ent.style.wallHeightMm ?? 2800,
+        source: 'wall_layer'
+      })
+    }
+  }
+
+  const walls =
+    explicitWalls.length > 0
+      ? explicitWalls
+      : recognizeWallsFromCad(
+          cadEntities.filter((ent) => {
+            const g = ent.geometry
+            if (g.type === 'line' || g.type === 'wall') {
+              return (
+                Math.max(g.start.xMm, g.end.xMm) >= sMinX &&
+                Math.min(g.start.xMm, g.end.xMm) <= sMaxX &&
+                Math.max(g.start.yMm, g.end.yMm) >= sMinY &&
+                Math.min(g.start.yMm, g.end.yMm) <= sMaxY
+              )
+            }
+            if (g.type === 'rect') {
+              return (
+                g.xMm + g.widthMm >= sMinX &&
+                g.xMm <= sMaxX &&
+                g.yMm + g.heightMm >= sMinY &&
+                g.yMm <= sMaxY
+              )
+            }
+            return g.type === 'polyline'
+          }),
+          layers
+        )
   let bestDist = maxDistMm
   let bestPoint = pointMm
   let bestRot = 0

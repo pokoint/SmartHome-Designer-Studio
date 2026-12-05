@@ -81,4 +81,78 @@ describe('CAD 墙体识别、设备贴墙朝向与智能高度引擎', () => {
     expect(inferSmartInstallHeightMm('SW_1G_1W', 2550, 1300)).toBe(1300)
     expect(inferSmartInstallHeightMm('WATER_DRAIN', 2550, 0)).toBe(0)
   })
+
+  it('2000 条高密建筑线段下 recognizeWallsFromCad 与 snapDeviceToNearestWall 均保持快速完成', () => {
+    const denseLines: CadEntityRecord[] = []
+    for (let i = 0; i < 500; i += 1) {
+      const yBase = i * 800
+      denseLines.push(
+        {
+          id: `dl-a-${i}`,
+          floorId: 'f1',
+          layerId: 'l-plain',
+          entityType: 'line',
+          geometry: { type: 'line', start: { xMm: 0, yMm: yBase }, end: { xMm: 4000, yMm: yBase } },
+          style: {},
+          source: 'dxf_import',
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: `dl-b-${i}`,
+          floorId: 'f1',
+          layerId: 'l-plain',
+          entityType: 'line',
+          geometry: {
+            type: 'line',
+            start: { xMm: 0, yMm: yBase + 200 },
+            end: { xMm: 4000, yMm: yBase + 200 }
+          },
+          style: {},
+          source: 'dxf_import',
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: `dl-c-${i}`,
+          floorId: 'f1',
+          layerId: 'l-plain',
+          entityType: 'line',
+          geometry: {
+            type: 'line',
+            start: { xMm: i * 50, yMm: 0 },
+            end: { xMm: i * 50, yMm: 300 }
+          },
+          style: {},
+          source: 'dxf_import',
+          createdAt: now,
+          updatedAt: now
+        },
+        {
+          id: `dl-d-${i}`,
+          floorId: 'f1',
+          layerId: 'l-plain',
+          entityType: 'line',
+          geometry: {
+            type: 'line',
+            start: { xMm: 4500, yMm: yBase },
+            end: { xMm: 6000, yMm: yBase + 150 }
+          },
+          style: {},
+          source: 'dxf_import',
+          createdAt: now,
+          updatedAt: now
+        }
+      )
+    }
+
+    const t0 = performance.now()
+    const recognized = recognizeWallsFromCad(denseLines, baseLayers, 2800)
+    const snapRes = snapDeviceToNearestWall({ xMm: 1000, yMm: 140 }, denseLines, baseLayers, 300)
+    const elapsedMs = performance.now() - t0
+
+    expect(recognized.length).toBeGreaterThan(100)
+    expect(snapRes.snapped).toBe(true)
+    expect(elapsedMs).toBeLessThan(500)
+  })
 })

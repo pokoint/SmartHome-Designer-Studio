@@ -418,21 +418,26 @@ export function saveFloorCadSnapshotRecord(
     tx.delete(cadEntities).where(eq(cadEntities.floorId, input.floorId)).run()
 
     if (input.entities.length > 0) {
-      tx.insert(cadEntities)
-        .values(
-          input.entities.map((ent) => ({
-            id: ent.id,
-            floorId: input.floorId,
-            layerId: ent.layerId,
-            entityType: ent.entityType,
-            geometryJson: JSON.stringify(ent.geometry),
-            styleJson: JSON.stringify(ent.style),
-            source: ent.source,
-            createdAt: ent.createdAt,
-            updatedAt: ent.updatedAt
-          }))
-        )
-        .run()
+      // 分片插入（每次 250 条），避免大型 DXF/多墙体保存触发 SQLite SQLITE_MAX_VARIABLE_NUMBER (32766) 崩溃
+      const CHUNK_SIZE = 250
+      for (let i = 0; i < input.entities.length; i += CHUNK_SIZE) {
+        const slice = input.entities.slice(i, i + CHUNK_SIZE)
+        tx.insert(cadEntities)
+          .values(
+            slice.map((ent) => ({
+              id: ent.id,
+              floorId: input.floorId,
+              layerId: ent.layerId,
+              entityType: ent.entityType,
+              geometryJson: JSON.stringify(ent.geometry),
+              styleJson: JSON.stringify(ent.style),
+              source: ent.source,
+              createdAt: ent.createdAt,
+              updatedAt: ent.updatedAt
+            }))
+          )
+          .run()
+      }
     }
 
     tx.update(floors).set({ updatedAt: now }).where(eq(floors.id, input.floorId)).run()

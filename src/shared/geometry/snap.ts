@@ -173,23 +173,37 @@ export function findBestSnapPoint(
     options.enabledKinds ?? ['endpoint', 'intersection', 'midpoint', 'perpendicular', 'grid']
   )
   const tolerance = Math.max(1, options.toleranceMm)
-  const segments = extractSnapSegments(entities)
+  const cMinX = cursor.xMm - tolerance
+  const cMaxX = cursor.xMm + tolerance
+  const cMinY = cursor.yMm - tolerance
+  const cMaxY = cursor.yMm + tolerance
 
   const candidates: Array<{ point: PointMm; kind: SnapKind; dist: number }> = []
+  const nearbySegments: Array<{ seg: SegmentMm; approxDist: number }> = []
 
-  // 1. 端点与中点捕捉
-  for (const seg of segments) {
+  const considerSegment = (a: PointMm, b: PointMm) => {
+    const sMinX = a.xMm < b.xMm ? a.xMm : b.xMm
+    if (sMinX > cMaxX) return
+    const sMaxX = a.xMm > b.xMm ? a.xMm : b.xMm
+    if (sMaxX < cMinX) return
+    const sMinY = a.yMm < b.yMm ? a.yMm : b.yMm
+    if (sMinY > cMaxY) return
+    const sMaxY = a.yMm > b.yMm ? a.yMm : b.yMm
+    if (sMaxY < cMinY) return
+
+    const seg: SegmentMm = { a, b }
+
     if (allowed.has('endpoint')) {
-      const dA = distanceMm(cursor, seg.a)
-      if (dA <= tolerance) candidates.push({ point: seg.a, kind: 'endpoint', dist: dA })
-      const dB = distanceMm(cursor, seg.b)
-      if (dB <= tolerance) candidates.push({ point: seg.b, kind: 'endpoint', dist: dB })
+      const dA = distanceMm(cursor, a)
+      if (dA <= tolerance) candidates.push({ point: a, kind: 'endpoint', dist: dA })
+      const dB = distanceMm(cursor, b)
+      if (dB <= tolerance) candidates.push({ point: b, kind: 'endpoint', dist: dB })
     }
 
     if (allowed.has('midpoint')) {
       const mid: PointMm = {
-        xMm: (seg.a.xMm + seg.b.xMm) / 2,
-        yMm: (seg.a.yMm + seg.b.yMm) / 2
+        xMm: (a.xMm + b.xMm) / 2,
+        yMm: (a.yMm + b.yMm) / 2
       }
       const dMid = distanceMm(cursor, mid)
       if (dMid <= tolerance) candidates.push({ point: mid, kind: 'midpoint', dist: dMid })
@@ -204,30 +218,68 @@ export function findBestSnapPoint(
         }
       }
     }
+
+    if (allowed.has('intersection')) {
+      const midX = (a.xMm + b.xMm) * 0.5
+      const midY = (a.yMm + b.yMm) * 0.5
+      nearbySegments.push({
+        seg,
+        approxDist: Math.hypot(cursor.xMm - midX, cursor.yMm - midY)
+      })
+    }
   }
 
-  // 补充孤立文字和圆弧圆心端点捕捉
-  if (allowed.has('endpoint')) {
-    for (const entity of entities) {
-      if (entity.geometry.type === 'text') {
-        const d = distanceMm(cursor, entity.geometry.position)
-        if (d <= tolerance) {
-          candidates.push({ point: entity.geometry.position, kind: 'endpoint', dist: d })
-        }
-      } else if (entity.geometry.type === 'arc') {
-        const d = distanceMm(cursor, entity.geometry.center)
-        if (d <= tolerance) {
-          candidates.push({ point: entity.geometry.center, kind: 'endpoint', dist: d })
-        }
+  // 1. 仅扫描与光标捕捉包围盒相交的图元（O(N) 空间剪枝，确保万级图元下零卡顿）
+  for (const entity of entities) {
+    const g = entity.geometry
+    if (g.type === 'line' || g.type === 'wall' || g.type === 'dim') {
+      considerSegment(g.start, g.end)
+    } else if (g.type === 'polyline') {
+      for (let i = 0; i < g.points.length - 1; i += 1) {
+        considerSegment(g.points[i], g.points[i + 1])
+      }
+      if (g.closed && g.points.length >= 3) {
+        considerSegment(g.points[g.points.length - 1], g.points[0])
+      }
+    } else if (g.type === 'rect') {
+      if (
+        g.xMm > cMaxX ||
+        g.xMm + g.widthMm < cMinX ||
+        g.yMm > cMaxY ||
+        g.yMm + g.heightMm < cMinY
+      ) {
+        continue
+      }
+      const p1: PointMm = { xMm: g.xMm, yMm: g.yMm }
+      const p2: PointMm = { xMm: g.xMm + g.widthMm, yMm: g.yMm }
+      const p3: PointMm = { xMm: g.xMm + g.widthMm, yMm: g.yMm + g.heightMm }
+      const p4: PointMm = { xMm: g.xMm, yMm: g.yMm + g.heightMm }
+      considerSegment(p1, p2)
+      considerSegment(p2, p3)
+      considerSegment(p3, p4)
+      considerSegment(p4, p1)
+    } else if (g.type === 'text' && allowed.has('endpoint')) {
+      const d = distanceMm(cursor, g.position)
+      if (d <= tolerance) {
+        candidates.push({ point: g.position, kind: 'endpoint', dist: d })
+      }
+    } else if (g.type === 'arc' && allowed.has('endpoint')) {
+      const d = distanceMm(cursor, g.center)
+      if (d <= tolerance) {
+        candidates.push({ point: g.center, kind: 'endpoint', dist: d })
       }
     }
   }
 
-  // 2. 线段交点捕捉（仅对邻近线段求交）
-  if (allowed.has('intersection') && segments.length > 1) {
-    for (let i = 0; i < segments.length; i += 1) {
-      for (let j = i + 1; j < segments.length; j += 1) {
-        const pt = intersectSegments(segments[i], segments[j])
+  // 2. 线段交点捕捉（仅对邻近光标的最多 60 条线段求交，杜绝 O(N²) 卡死）
+  if (allowed.has('intersection') && nearbySegments.length > 1) {
+    const capped =
+      nearbySegments.length > 60
+        ? nearbySegments.sort((a, b) => a.approxDist - b.approxDist).slice(0, 60)
+        : nearbySegments
+    for (let i = 0; i < capped.length; i += 1) {
+      for (let j = i + 1; j < capped.length; j += 1) {
+        const pt = intersectSegments(capped[i].seg, capped[j].seg)
         if (pt) {
           const d = distanceMm(cursor, pt)
           if (d <= tolerance) {

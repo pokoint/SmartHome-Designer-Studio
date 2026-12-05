@@ -105,4 +105,39 @@ describe('CAD 对象捕捉与正交约束', () => {
     )
     expect(exactEnd).toEqual({ xMm: 3700, yMm: 500 })
   })
+
+  it('4000+ 条大批量图元下 findBestSnapPoint 依然毫秒级精准捕捉（空间剪枝防 O(N²) 卡死）', () => {
+    const bulk: typeof entities = []
+    for (let i = 0; i < 4000; i += 1) {
+      const y = i * 50
+      bulk.push({
+        ...entities[0],
+        id: `bulk-${i}`,
+        geometry: {
+          type: 'line',
+          start: { xMm: 0, yMm: y },
+          end: { xMm: 3000, yMm: y }
+        }
+      })
+    }
+    bulk.push({
+      ...entities[0],
+      id: 'bulk-cross',
+      geometry: {
+        type: 'line',
+        start: { xMm: 1500, yMm: 0 },
+        end: { xMm: 1500, yMm: 1000 }
+      }
+    })
+
+    const t0 = performance.now()
+    const hit = findBestSnapPoint({ xMm: 1504, yMm: 504 }, bulk, {
+      osnapEnabled: true,
+      toleranceMm: 30
+    })
+    const elapsedMs = performance.now() - t0
+    expect(hit?.kind).toBe('intersection')
+    expect(hit?.point).toEqual({ xMm: 1500, yMm: 500 })
+    expect(elapsedMs).toBeLessThan(200)
+  })
 })

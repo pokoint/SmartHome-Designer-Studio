@@ -50,6 +50,7 @@ import type {
   HandoverRole,
   InputNavigationMode,
   InspectorTab,
+  LayerSummary,
   LightingSceneDeviceState,
   LightingSceneRecord,
   NetworkLinkRecord,
@@ -169,7 +170,6 @@ export interface WorkbenchState {
   orthoEnabled: boolean
   gridVisible: boolean
   beamPreviewVisible: boolean
-  cursorMm: { x: number; y: number }
   viewport: ViewportTransform
   viewportFitRequestVersion: number
   viewportZoomRequest: { factor: number; seq: number } | null
@@ -275,7 +275,6 @@ export interface WorkbenchState {
   toggleOrtho: () => void
   toggleGrid: () => void
   toggleBeamPreview: () => void
-  setCursorMm: (x: number, y: number) => void
   setViewport: (viewport: ViewportTransform) => void
   resetViewportFit: (
     canvasWidth: number,
@@ -433,7 +432,6 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     orthoEnabled: false,
     gridVisible: true,
     beamPreviewVisible: true,
-    cursorMm: { x: 0, y: 0 },
     viewport: { scale: 0.75, offsetX: 120, offsetY: 100 },
     viewportFitRequestVersion: 0,
     viewportZoomRequest: null,
@@ -659,12 +657,6 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     toggleBeamPreview: () =>
       set((state) => {
         state.beamPreviewVisible = !state.beamPreviewVisible
-      }),
-
-    setCursorMm: (x, y) =>
-      set((state) => {
-        state.cursorMm.x = x
-        state.cursorMm.y = y
       }),
 
     setViewport: (viewport) =>
@@ -1691,26 +1683,72 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       const floor = activeProject.floors.find((f) => f.id === activeFloorId)
       const floorLayers = activeProject.layers.filter((l) => l.floorId === activeFloorId)
-
-      // 若存在未解锁的锁定 DXF 底图且图面尚无足够可编辑矢量，先提示用户或自动解锁
-      let workingEntities = cadEntities
-      if (workingEntities.length === 0) {
-        const refDxf = drawings.find((d) => d.drawingType === 'dxf_reference')
-        if (refDxf) {
-          await get().unlockUnderlayToEditable(refDxf.id)
-          workingEntities = get().cadEntities
-        }
-      }
-
       const wallLayerId =
         floorLayers.find((l) => l.code === 'A-WALL')?.id ??
         get().activeLayerId ??
         floorLayers[0]?.id
       if (!wallLayerId) return 0
 
+      // 优先直接读取可编辑几何；若仅有锁定参考 DXF 底图，仅在内存中读取其解析矢量做识墙，
+      // 绝不把成千上万条底图线解锁灌入 cadEntities，保持画布 60FPS 零卡顿
+      let workingEntities = cadEntities.filter((e) => e.entityType !== 'wall')
+      let workingLayers: LayerSummary[] = floorLayers
+
+      if (workingEntities.length === 0) {
+        const refDxf = drawings.find(
+          (d) => d.drawingType === 'dxf_reference' && Boolean(d.mediaAssetId)
+        )
+        if (refDxf?.mediaAssetId && window.api) {
+          const assetRes = await window.api.underlay.readAsset({
+            mediaAssetId: refDxf.mediaAssetId
+          })
+          if (assetRes.ok && assetRes.data.parsedDxf) {
+            const parsed = assetRes.data.parsedDxf
+            const virtualLayerMap = new Map<string, LayerSummary>()
+            floorLayers.forEach((l) => virtualLayerMap.set(l.name.toUpperCase(), l))
+            parsed.layers.forEach((dl, idx) => {
+              const key = dl.name.toUpperCase()
+              if (!virtualLayerMap.has(key)) {
+                virtualLayerMap.set(key, {
+                  id: `vlayer-${idx}-${dl.name}`,
+                  floorId: activeFloorId,
+                  code: dl.name,
+                  name: dl.name,
+                  colorHex: dl.colorHex,
+                  lineType: 'CONTINUOUS',
+                  visible: dl.visible,
+                  locked: false,
+                  sortOrder: 100 + idx
+                })
+              }
+            })
+            workingLayers = Array.from(virtualLayerMap.values())
+            const nowIso = new Date().toISOString()
+            workingEntities = parsed.entities.map((ent, idx) => {
+              const layerObj = virtualLayerMap.get(ent.layerName.toUpperCase())
+              return {
+                id: `vent-${idx}`,
+                floorId: activeFloorId,
+                layerId: layerObj?.id ?? floorLayers[0].id,
+                entityType: ent.entityType,
+                geometry: ent.geometry,
+                style: ent.style,
+                source: 'dxf_import' as const,
+                createdAt: nowIso,
+                updatedAt: nowIso
+              }
+            })
+          }
+        }
+      }
+
+      if (workingEntities.length === 0) {
+        workingEntities = cadEntities
+      }
+
       const recognized = recognizeWallsFromCad(
         workingEntities,
-        floorLayers,
+        workingLayers,
         floor?.elevationMm ?? 2800
       )
       if (recognized.length === 0) {
@@ -1720,7 +1758,40 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         return 0
       }
 
-      const newWallItems = recognized.map((w) => ({
+      // 去重过滤：避免重复点击“识别墙体”叠加生成完全重合的重复墙体
+      const existingWalls = cadEntities.filter(
+        (e): e is CadEntityRecord & { geometry: { type: 'wall'; start: PointMm; end: PointMm } } =>
+          e.entityType === 'wall' && e.geometry.type === 'wall'
+      )
+      const freshWalls = recognized.filter((w) => {
+        const midX = (w.start.xMm + w.end.xMm) * 0.5
+        const midY = (w.start.yMm + w.end.yMm) * 0.5
+        const len = Math.hypot(w.end.xMm - w.start.xMm, w.end.yMm - w.start.yMm)
+        let angle = Math.atan2(w.end.yMm - w.start.yMm, w.end.xMm - w.start.xMm)
+        if (angle < 0) angle += Math.PI
+        return !existingWalls.some((ew) => {
+          const eg = ew.geometry
+          const eMidX = (eg.start.xMm + eg.end.xMm) * 0.5
+          const eMidY = (eg.start.yMm + eg.end.yMm) * 0.5
+          if (Math.abs(midX - eMidX) >= 90 || Math.abs(midY - eMidY) >= 90) return false
+          const eLen = Math.hypot(eg.end.xMm - eg.start.xMm, eg.end.yMm - eg.start.yMm)
+          if (Math.abs(len - eLen) >= 160) return false
+          let eAngle = Math.atan2(eg.end.yMm - eg.start.yMm, eg.end.xMm - eg.start.xMm)
+          if (eAngle < 0) eAngle += Math.PI
+          let dAngle = Math.abs(angle - eAngle)
+          if (dAngle > Math.PI / 2) dAngle = Math.PI - dAngle
+          return dAngle < (15 * Math.PI) / 180
+        })
+      })
+
+      if (freshWalls.length === 0) {
+        set((state) => {
+          state.statusMessage = `当前图纸已识别 ${existingWalls.length} 段墙体，无需重复生成`
+        })
+        return 0
+      }
+
+      const newWallItems = freshWalls.map((w) => ({
         floorId: activeFloorId,
         layerId: wallLayerId,
         entityType: 'wall' as const,

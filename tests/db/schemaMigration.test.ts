@@ -4,8 +4,10 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createDatabase, type DatabaseHandle } from '../../src/main/db/client'
+import { saveFloorCadSnapshotRecord } from '../../src/main/db/repositories/floorWorkspaceRepo'
 import {
   brands,
+  cadEntities,
   deviceInstances,
   floors,
   layers,
@@ -300,5 +302,75 @@ describe('SQLite 19 张核心表迁移与外键约束', () => {
     const rows = second.db.select().from(projects).all()
     expect(rows).toHaveLength(1)
     expect(rows[0].name).toBe('幂等验证项目')
+  })
+
+  it('saveFloorCadSnapshotRecord 支持 4000+ 条大批量 CAD 图元分片入库，不触发 SQLite 变量数上限报错', () => {
+    const dbPath = createTempDbPath()
+    const handle = createDatabase(dbPath)
+    handles.push(handle)
+    const now = new Date().toISOString()
+
+    handle.db
+      .insert(projects)
+      .values({
+        id: 'proj-bulk',
+        name: '大批量图元分片保存测试',
+        defaultScaleDenominator: 100,
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+    handle.db
+      .insert(floors)
+      .values({
+        id: 'floor-bulk',
+        projectId: 'proj-bulk',
+        name: '1F',
+        sortOrder: 1,
+        elevationMm: 2800,
+        ceilingHeightMm: 2600,
+        createdAt: now,
+        updatedAt: now
+      })
+      .run()
+    handle.db
+      .insert(layers)
+      .values({
+        id: 'layer-bulk',
+        floorId: 'floor-bulk',
+        code: 'A-WALL',
+        name: '墙体',
+        colorHex: '#E2E8F0',
+        lineType: 'CONTINUOUS',
+        visible: true,
+        locked: false,
+        sortOrder: 1
+      })
+      .run()
+
+    const entities = Array.from({ length: 4000 }, (_, idx) => ({
+      id: `bulk-wall-${idx}`,
+      floorId: 'floor-bulk',
+      layerId: 'layer-bulk',
+      entityType: 'wall' as const,
+      geometry: {
+        type: 'wall' as const,
+        start: { xMm: 0, yMm: idx * 300 },
+        end: { xMm: 4000, yMm: idx * 300 }
+      },
+      style: { wallThicknessMm: 200 },
+      source: 'manual' as const,
+      createdAt: now,
+      updatedAt: now
+    }))
+
+    const result = saveFloorCadSnapshotRecord(handle.db, {
+      floorId: 'floor-bulk',
+      entities
+    })
+    expect(result.savedCount).toBe(4000)
+    expect(
+      handle.db.select().from(cadEntities).where(eq(cadEntities.floorId, 'floor-bulk')).all()
+    ).toHaveLength(4000)
   })
 })

@@ -141,18 +141,57 @@ const RoomSlabMesh: React.FC<{
   )
 }
 
-/** 3D 室内墙体白模组件 */
-const WallWhiteModelMesh: React.FC<{ wall: WallBox3D }> = ({ wall }) => (
-  <mesh
-    position={[wall.centerX, wall.centerY, wall.centerZ]}
-    rotation={[0, wall.rotationYRad, 0]}
-    castShadow
-    receiveShadow
-  >
-    <boxGeometry args={[wall.lengthM, wall.heightM, wall.thicknessM]} />
-    <meshStandardMaterial color="#e8ecf2" roughness={0.82} metalness={0.04} />
-  </mesh>
-)
+/** 3D 室内墙体白模批量实例化渲染（数百段识别墙体仅需 1 次 GPU Draw Call，防 Windows 集成显卡卡死） */
+const WallsInstancedMesh: React.FC<{ walls: WallBox3D[] }> = ({ walls }) => {
+  const meshRef = useRef<THREE.InstancedMesh | null>(null)
+  const geometry = useMemo(() => new THREE.BoxGeometry(1, 1, 1), [])
+  const material = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#e8ecf2',
+        roughness: 0.82,
+        metalness: 0.04
+      }),
+    []
+  )
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose()
+      material.dispose()
+    }
+  }, [geometry, material])
+
+  useEffect(() => {
+    const mesh = meshRef.current
+    if (!mesh) return
+    const dummy = new THREE.Object3D()
+    walls.forEach((wall, idx) => {
+      dummy.position.set(wall.centerX, wall.centerY, wall.centerZ)
+      dummy.rotation.set(0, wall.rotationYRad, 0)
+      dummy.scale.set(
+        Math.max(0.01, wall.lengthM),
+        Math.max(0.01, wall.heightM),
+        Math.max(0.01, wall.thicknessM)
+      )
+      dummy.updateMatrix()
+      mesh.setMatrixAt(idx, dummy.matrix)
+    })
+    mesh.count = walls.length
+    mesh.instanceMatrix.needsUpdate = true
+  }, [walls])
+
+  if (walls.length === 0) return null
+  return (
+    <instancedMesh
+      key={`walls-${walls.length}`}
+      ref={meshRef}
+      args={[geometry, material, walls.length]}
+      castShadow
+      receiveShadow
+    />
+  )
+}
 
 /** 3D 分类水电与智能终端设备白模节点（开关/插座/配电箱/热水器/空调/电视/家电按真实标高渲染） */
 const Device3DModelNode: React.FC<{
@@ -632,10 +671,8 @@ const Scene3DViewport: React.FC = () => {
           />
         ))}
 
-        {/* 挤出墙体白模（支持由 CAD 导入双线墙体直接生成） */}
-        {walls3D.map((wall) => (
-          <WallWhiteModelMesh key={wall.id} wall={wall} />
-        ))}
+        {/* 挤出墙体白模（支持由 CAD 导入双线墙体单批次 InstancedMesh 生成） */}
+        <WallsInstancedMesh walls={walls3D} />
 
         {/* 非灯具智能与水电设备三维模型（严格读取 SSOT 安装高度与旋转朝向） */}
         {devices3D.map((model) => (

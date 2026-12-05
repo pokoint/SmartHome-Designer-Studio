@@ -100,6 +100,8 @@ export function useUnderlayImages(drawings: readonly DrawingUnderlayRecord[]): R
       const loaded: RenderedUnderlayItem[] = []
       for (const drawing of drawings) {
         if (!drawing.mediaAssetId) continue
+        // 已解锁转为可编辑图元的 DXF 由第 3 层矢量渲染，无需重复 IPC 读取原始大资产
+        if (drawing.drawingType === 'dxf_unlocked') continue
         const res = await window.api.underlay.readAsset({
           mediaAssetId: drawing.mediaAssetId
         })
