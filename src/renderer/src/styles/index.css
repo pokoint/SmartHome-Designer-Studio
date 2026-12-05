@@ -1,0 +1,247 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/**
+ * 规则 05：现代开源专业工程工作台（Figma / Penpot / Linear / AutoCAD Dark 融合体系）
+ */
+:root,
+[data-theme='dark'] {
+  --cad-bg-rgb: 12 14 19;
+  --cad-panel-rgb: 19 23 32;
+  --cad-panel-alt-rgb: 26 32 44;
+  --cad-border-rgb: 37 44 58;
+  --cad-text-rgb: 230 237 243;
+  --cad-muted-rgb: 139 148 158;
+  --cad-bg: #0c0e13;
+  --cad-panel: #131720;
+  --cad-panel-alt: #1a202c;
+  --cad-border: #252c3a;
+  --cad-border-strong: #334155;
+  --cad-text: #e6edf3;
+  --cad-muted: #8b949e;
+  --cad-hud-bg: rgba(19, 23, 32, 0.84);
+  --cad-modal-bg: rgba(17, 21, 30, 0.94);
+  --cad-hud-border: rgba(148, 163, 184, 0.16);
+  --cad-hud-highlight: rgba(255, 255, 255, 0.06);
+  --cad-grid-minor: rgba(148, 163, 184, 0.055);
+  --cad-grid-major: rgba(148, 163, 184, 0.13);
+}
+
+[data-theme='light'] {
+  --cad-bg-rgb: 244 247 251;
+  --cad-panel-rgb: 255 255 255;
+  --cad-panel-alt-rgb: 238 242 247;
+  --cad-border-rgb: 203 213 225;
+  --cad-text-rgb: 15 23 42;
+  --cad-muted-rgb: 71 85 105;
+  --cad-bg: #f4f7fb;
+  --cad-panel: #ffffff;
+  --cad-panel-alt: #eef2f7;
+  --cad-border: #cbd5e1;
+  --cad-border-strong: #94a3b8;
+  --cad-text: #0f172a;
+  --cad-muted: #475569;
+  --cad-hud-bg: rgba(255, 255, 255, 0.9);
+  --cad-modal-bg: rgba(255, 255, 255, 0.98);
+  --cad-hud-border: rgba(15, 23, 42, 0.14);
+  --cad-hud-highlight: rgba(255, 255, 255, 0.85);
+  --cad-grid-minor: rgba(15, 23, 42, 0.05);
+  --cad-grid-major: rgba(15, 23, 42, 0.12);
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--cad-bg);
+  color: var(--cad-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei',
+    sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 工程数字等宽对齐，避免坐标和功率跳动 */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 现代桌面 HUD 悬浮磨砂胶囊（Figma / tldraw 质感） */
+.glass-hud {
+  background-color: var(--cad-hud-bg);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid var(--cad-hud-border);
+  box-shadow:
+    inset 0 1px 0 var(--cad-hud-highlight),
+    0 10px 28px -6px rgba(0, 0, 0, 0.45);
+}
+
+/* 统一高级弹窗外框（带顶部微妙高光） */
+.glass-modal {
+  background-color: var(--cad-modal-bg);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid var(--cad-hud-border);
+  box-shadow:
+    inset 0 1px 0 var(--cad-hud-highlight),
+    0 24px 60px -12px rgba(0, 0, 0, 0.62);
+}
+
+.panel-section {
+  border: 1px solid var(--cad-border);
+  background: color-mix(in srgb, var(--cad-panel-alt) 82%, transparent);
+  border-radius: 0.5rem;
+}
+
+.btn-ghost {
+  transition: all 0.15s ease;
+}
+
+.btn-ghost:hover {
+  background: color-mix(in srgb, var(--cad-panel-alt) 90%, transparent);
+  color: var(--cad-text);
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.965) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes floatUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-float-up {
+  animation: floatUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 精致滑块样式（替代系统原生灰白粗糙条） */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--cad-border-strong);
+  outline: none;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #38bdf8;
+  border: 2px solid #0f172a;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+input[type='range']::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* 工程软件紧凑细滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--cad-border);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--cad-muted);
+}
+
+/* 中央画布双层级工程网格背景 */
+.cad-grid-surface {
+  background-color: var(--cad-bg);
+  background-image:
+    radial-gradient(circle, rgba(56, 189, 248, 0.1) 1px, transparent 1px),
+    linear-gradient(to right, var(--cad-grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--cad-grid-major) 1px, transparent 1px),
+    linear-gradient(to right, var(--cad-grid-minor) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--cad-grid-minor) 1px, transparent 1px);
+  background-size:
+    100px 100px,
+    100px 100px,
+    100px 100px,
+    20px 20px,
+    20px 20px;
+}
+
+/* 浅色打印预览主题高对比度自适应适配：防止浅底白字/浅荧光文字发虚看不清 */
+[data-theme='light'] .glass-hud {
+  box-shadow:
+    inset 0 1px 0 var(--cad-hud-highlight),
+    0 8px 24px -6px rgba(15, 23, 42, 0.14);
+}
+[data-theme='light'] .glass-modal {
+  box-shadow:
+    inset 0 1px 0 var(--cad-hud-highlight),
+    0 20px 50px -12px rgba(15, 23, 42, 0.22);
+}
+[data-theme='light'] input[type='range']::-webkit-slider-thumb {
+  border-color: #ffffff;
+}
+[data-theme='light'] .text-sky-200,
+[data-theme='light'] .text-sky-300 {
+  color: #0369a1;
+}
+[data-theme='light'] .text-cyan-300 {
+  color: #0e7490;
+}
+[data-theme='light'] .text-emerald-200,
+[data-theme='light'] .text-emerald-300 {
+  color: #047857;
+}
+[data-theme='light'] .text-amber-200,
+[data-theme='light'] .text-amber-300 {
+  color: #b45309;
+}
+[data-theme='light'] .text-orange-300 {
+  color: #c2410c;
+}
+[data-theme='light'] .text-lime-300 {
+  color: #3f6212;
+}
+[data-theme='light'] .text-fuchsia-200,
+[data-theme='light'] .text-fuchsia-300,
+[data-theme='light'] .text-purple-300 {
+  color: #a21caf;
+}
+[data-theme='light'] .text-red-200,
+[data-theme='light'] .text-red-300,
+[data-theme='light'] .text-rose-300 {
+  color: #be123c;
+}

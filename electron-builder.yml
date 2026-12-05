@@ -1,0 +1,36 @@
+# electron-builder Windows NSIS 安装包配置
+appId: com.smarthome.designer.studio
+productName: Smart Home Designer Studio
+copyright: Copyright © 2026 Smart Home Designer Studio
+
+directories:
+  buildResources: build
+  output: release
+
+# 打包时自动针对目标 Windows Electron ABI 重建 better-sqlite3 原生模块
+npmRebuild: true
+
+files:
+  - out/**/*
+  - drizzle/**/*
+  - '!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}'
+  - '!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}'
+
+asarUnpack:
+  - drizzle/**/*
+  - '**/node_modules/better-sqlite3/**/*'
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: '${productName}-Setup-${version}-${arch}.${ext}'
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Smart Home Designer Studio
