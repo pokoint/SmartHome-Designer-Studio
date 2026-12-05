@@ -56,7 +56,7 @@
     "autoprefixer": "^10.4.20",
     "drizzle-kit": "^0.28.1",
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^2.3.0",
     "eslint": "^9.15.0",
     "eslint-plugin-react-hooks": "^5.0.0",

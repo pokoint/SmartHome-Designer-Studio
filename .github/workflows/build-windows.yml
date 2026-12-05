@@ -40,6 +40,19 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: pnpm run build:win
 
+      - name: Smoke-test packaged Windows app.asar
+        shell: pwsh
+        run: |
+          $asar = "release\win-unpacked\resources\app.asar"
+          if (-not (Test-Path "release\win-unpacked\resources\app.asar.unpacked\drizzle")) {
+            throw "Missing unpacked drizzle migrations"
+          }
+          $env:ELECTRON_RUN_AS_NODE = "1"
+          & "release\win-unpacked\Smart Home Designer Studio.exe" -e "const Module = require('module'); const path = require('path'); const asarRoot = path.resolve(process.argv[1]); const req = Module.createRequire(path.join(asarRoot, 'out', 'main', 'index.js')); for (const m of ['exceljs','pdfkit','better-sqlite3','drizzle-orm/better-sqlite3','drizzle-orm/better-sqlite3/migrator','dxf-parser','@tarikjabiri/dxf','zod']) { req(m); } console.log('WIN_ASAR_SMOKE_OK');" $asar
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
